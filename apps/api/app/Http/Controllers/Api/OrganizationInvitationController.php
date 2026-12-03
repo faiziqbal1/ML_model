@@ -6,8 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Organization;
 use App\Models\OrganizationInvitation;
 use App\Models\OrganizationMembership;
-use App\Services\OrganizationAccessService;
+use App\Models\User;
 use App\Notifications\OrganizationInvitationNotification;
+use App\Services\OrganizationAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
@@ -170,32 +171,66 @@ class OrganizationInvitationController extends Controller
             return response()->json(['message' => 'Invalid invitation token.'], 403);
         }
 
-        DB::transaction(function () use ($invitation, $user, $status) {
+        $invitationId = $invitation->id;
+        $userId = $user->id;
+        $token = $validated['token'];
+
+        DB::transaction(function () use ($invitationId, $userId, $token, $status): void {
             $lockedInvitation = OrganizationInvitation::query()
-                ->whereKey($invitation->id)
+                ->whereKey($invitationId)
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($lockedInvitation->status !== 'pending' || $lockedInvitation->expires_at->isPast()) {
+            // Re-read every authorization/eligibility fact on the locked rows, not the stale outer request.
+            $lockedUser = User::query()->whereKey($userId)->lockForUpdate()->firstOrFail();
+            $organization = Organization::query()->whereKey($lockedInvitation->organization_id)->lockForUpdate()->first();
+
+            if ($lockedInvitation->status !== 'pending' || $lockedInvitation->expires_at === null || $lockedInvitation->expires_at->isPast()) {
                 abort(409, 'This invitation is no longer available.');
+            }
+            if (! $lockedUser->isActive() || ! $lockedUser->hasVerifiedEmail()) {
+                abort(403, 'Verify your email address before responding to an invitation.');
+            }
+            if (mb_strtolower(trim($lockedUser->email)) !== mb_strtolower(trim($lockedInvitation->email))) {
+                abort(403, 'This invitation belongs to a different email address.');
+            }
+            if (! hash_equals($lockedInvitation->token_hash, hash('sha256', $token)) || $lockedInvitation->id !== $invitationId) {
+                abort(403, 'Invalid invitation token.');
+            }
+            if ($organization === null || $organization->status !== 'active' || $organization->is_active === false) {
+                abort(403, 'This organization is not available.');
+            }
+            if (! in_array($lockedInvitation->role, ['organization_admin', 'organization_member'], true)) {
+                abort(403, 'This invitation has an invalid role.');
             }
 
             if ($status === 'accepted') {
-                OrganizationMembership::query()->updateOrCreate(
-                    [
+                $membership = OrganizationMembership::query()
+                    ->where('organization_id', $lockedInvitation->organization_id)
+                    ->where('user_id', $lockedUser->id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($membership === null) {
+                    OrganizationMembership::query()->create([
                         'organization_id' => $lockedInvitation->organization_id,
-                        'user_id' => $user->id,
-                    ],
-                    [
+                        'user_id' => $lockedUser->id,
                         'role' => $lockedInvitation->role,
                         'status' => 'active',
-                    ],
-                );
+                    ]);
+                } elseif ($membership->role === 'organization_owner') {
+                    // Never overwrite or downgrade an existing owner membership.
+                } elseif ($membership->status === 'active') {
+                    // Never overwrite or downgrade an existing active membership.
+                } else {
+                    // Reactivate a revoked membership without changing its role.
+                    $membership->update(['status' => 'active']);
+                }
             }
 
             $lockedInvitation->update([
                 'status' => $status,
-                'responded_by' => $user->id,
+                'responded_by' => $lockedUser->id,
                 'responded_at' => now(),
             ]);
         });

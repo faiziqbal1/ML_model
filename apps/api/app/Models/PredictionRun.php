@@ -10,12 +10,16 @@ class PredictionRun extends Model
 {
     use HasUuids;
 
+    public const TERMINAL_STATUSES = ['completed', 'failed'];
+
     protected $fillable = [
         'organization_id',
         'ml_job_id',
         'user_id',
         'name',
         'input_filename',
+        'idempotency_key',
+        'payload_fingerprint',
         'row_count',
         'status',
         'result',
@@ -35,13 +39,20 @@ class PredictionRun extends Model
         return $this->belongsTo(Organization::class);
     }
 
-    public function mlJob(): BelongsTo
+    public function mlJob(): OrganizationScopedBelongsTo
     {
-        return $this->belongsTo(MlJob::class);
+        $job = $this->newRelatedInstance(MlJob::class);
+
+        return new OrganizationScopedBelongsTo($job->newQuery(), $this, 'ml_job_id', $job->getKeyName(), 'mlJob');
     }
 
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function isTerminal(): bool
+    {
+        return in_array($this->status, self::TERMINAL_STATUSES, true);
     }
 }

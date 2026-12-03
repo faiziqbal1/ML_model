@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\UsageQuotaExceeded;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreOrganizationRequest;
 use App\Models\Feature;
@@ -13,6 +14,7 @@ use App\Services\EntitlementService;
 use App\Services\OrganizationAccessService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class OrganizationController extends Controller
 {
@@ -43,6 +45,7 @@ class OrganizationController extends Controller
                 'created_at' => $membership->organization->created_at?->toISOString(),
                 'status' => $membership->organization->status,
                 'registration_policy' => $membership->organization->registration_policy,
+                'settings' => $membership->organization->settings,
                 'role' => $membership->role,
             ]);
 
@@ -228,24 +231,32 @@ class OrganizationController extends Controller
 
     public function recordUsage(Request $request, Organization $organization)
     {
-        if (! $organization->memberships()->where('user_id', $request->user()->id)->where('status', 'active')->exists()) {
+        $membership = $this->access->membership($request->user(), $organization);
+        if (! $membership || ! $this->access->allows($membership, 'manage_company_settings')) {
             return response()->json(['message' => 'Access denied.'], 403);
         }
 
         $validated = $request->validate([
-            'feature_key' => ['required', 'string'],
-            'quantity' => ['required', 'integer', 'min:1'],
+            'feature_key' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::exists('features', 'key')->where(fn ($query) => $query->where('is_active', true)),
+            ],
+            'quantity' => ['required', 'integer', 'min:1', 'max:'.EntitlementService::MAX_USAGE_QUANTITY],
         ]);
 
-        if (! $this->entitlementService->canUseQuota($organization, $validated['feature_key'], $validated['quantity'])) {
-            return response()->json([
-                'message' => 'Quota limit reached for this feature.',
-            ], 429);
+        // Laravel's integer rule accepts numeric strings; usage accounting requires actual JSON integers.
+        abort_unless(is_int($request->input('quantity')), 422, 'The quantity field must be an integer.');
+        abort_unless(is_string($request->input('feature_key')) && trim($request->input('feature_key')) !== '', 422, 'The feature key field is invalid.');
+
+        try {
+            $event = $this->entitlementService->recordUsage($organization, $validated['feature_key'], $validated['quantity'], [
+                'source' => 'api',
+            ]);
+        } catch (UsageQuotaExceeded $error) {
+            return response()->json(['message' => $error->getMessage()], 429);
         }
-
-        $event = $this->entitlementService->recordUsage($organization, $validated['feature_key'], $validated['quantity'], [
-            'source' => 'api',
-        ]);
 
         return response()->json([
             'message' => 'Usage recorded.',

@@ -20,10 +20,11 @@ class AuthController extends Controller
             'name' => $request->string('name')->trim(),
             'email' => $request->string('email')->trim(),
             'password' => $request->string('password'),
+            'status' => 'active',
         ]);
 
         $user->sendEmailVerificationNotification();
-        $token = $user->createToken('modelforge-api')->plainTextToken;
+        $token = $this->issueApiToken($user);
 
         return response()->json([
             'message' => 'User registered successfully.',
@@ -38,7 +39,7 @@ class AuthController extends Controller
 
     public function login(LoginUserRequest $request): JsonResponse
     {
-        if (! Auth::attempt($request->only('email', 'password'))) {
+        if (! Auth::attempt(['email' => $request->input('email'), 'password' => $request->input('password'), 'status' => 'active'])) {
             return response()->json([
                 'message' => 'Invalid credentials.',
             ], 401);
@@ -46,7 +47,7 @@ class AuthController extends Controller
 
         $user = Auth::user();
         $user->tokens()->delete();
-        $token = $user->createToken('modelforge-api')->plainTextToken;
+        $token = $this->issueApiToken($user);
 
         return response()->json([
             'message' => 'User logged in successfully.',
@@ -67,6 +68,7 @@ class AuthController extends Controller
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'status' => $user->status ?? 'active',
             'email_verified_at' => $user->email_verified_at?->toISOString(),
             'can_create_organization' => $user->hasVerifiedEmail() && ! $user->organizationMemberships()->exists(),
         ]);
@@ -104,5 +106,12 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'User logged out successfully.',
         ]);
+    }
+
+    private function issueApiToken(User $user): string
+    {
+        $minutes = max(1, (int) config('sanctum.expiration', 10080));
+
+        return $user->createToken('modelforge-api', ['*'], now()->addMinutes($minutes))->plainTextToken;
     }
 }

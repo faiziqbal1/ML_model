@@ -2,13 +2,17 @@
 
 namespace App\Services;
 
+use App\Exceptions\UsageQuotaExceeded;
 use App\Models\Feature;
 use App\Models\Organization;
 use App\Models\PlanFeature;
 use App\Models\UsageEvent;
+use Illuminate\Support\Facades\DB;
 
 class EntitlementService
 {
+    public const MAX_USAGE_QUANTITY = 10000;
+
     public function hasFeature(Organization $organization, string $featureKey): bool
     {
         $feature = Feature::query()->where('key', $featureKey)->where('is_active', true)->first();
@@ -78,6 +82,14 @@ class EntitlementService
 
     public function canUseQuota(Organization $organization, string $featureKey, int $requestedAmount = 1): bool
     {
+        $featureKey = trim($featureKey);
+        if ($requestedAmount < 1 || $requestedAmount > self::MAX_USAGE_QUANTITY) {
+            return false;
+        }
+        if (! Feature::query()->where('key', $featureKey)->where('is_active', true)->exists()) {
+            return false;
+        }
+
         $config = $this->getFeatureConfig($organization, $featureKey);
 
         if (! ($config['enabled'] ?? false)) {
@@ -101,14 +113,28 @@ class EntitlementService
 
     public function recordUsage(Organization $organization, string $featureKey, int $quantity = 1, array $metadata = []): UsageEvent
     {
-        return UsageEvent::query()->create([
-            'organization_id' => $organization->id,
-            'user_id' => auth()->id(),
-            'feature_key' => $featureKey,
-            'quantity' => $quantity,
-            'metadata' => $metadata,
-            'created_at' => now(),
-        ]);
+        $featureKey = trim($featureKey);
+        if ($quantity < 1 || $quantity > self::MAX_USAGE_QUANTITY) {
+            throw new \InvalidArgumentException('Usage quantity must be a positive integer within the configured limit.');
+        }
+
+        return DB::transaction(function () use ($organization, $featureKey, $quantity, $metadata): UsageEvent {
+            // Serialize quota check + insertion for every caller on the same organization.
+            $lockedOrganization = $organization->newQuery()->whereKey($organization->id)->lockForUpdate()->firstOrFail();
+
+            if (! $this->canUseQuota($lockedOrganization, $featureKey, $quantity)) {
+                throw new UsageQuotaExceeded('Quota limit reached for this feature.');
+            }
+
+            return UsageEvent::query()->create([
+                'organization_id' => $lockedOrganization->id,
+                'user_id' => auth()->id(),
+                'feature_key' => $featureKey,
+                'quantity' => $quantity,
+                'metadata' => $metadata,
+                'created_at' => now(),
+            ]);
+        });
     }
 
     public function getUsageSummary(Organization $organization): array

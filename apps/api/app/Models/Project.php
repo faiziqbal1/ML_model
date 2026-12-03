@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Project extends Model
 {
@@ -24,13 +23,17 @@ class Project extends Model
         return $this->belongsTo(Organization::class);
     }
 
-    public function datasets(): HasMany
+    public function datasets(): OrganizationScopedHasMany
     {
-        return $this->hasMany(Dataset::class);
+        $dataset = $this->newRelatedInstance(Dataset::class);
+
+        return new OrganizationScopedHasMany($dataset->newQuery(), $this, $dataset->qualifyColumn('project_id'), $this->getKeyName());
     }
 
-    public function jobs(): HasMany
+    public function jobs(): OrganizationScopedHasMany
     {
-        return $this->hasMany(MlJob::class);
+        $job = $this->newRelatedInstance(MlJob::class);
+
+        return new OrganizationScopedHasMany($job->newQuery(), $this, $job->qualifyColumn('project_id'), $this->getKeyName());
     }
 }
