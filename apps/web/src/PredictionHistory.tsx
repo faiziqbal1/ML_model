@@ -1,0 +1,24 @@
+type PredictionRun = {
+  id: string; name: string; model_id: string; model_name: string | null; input_filename: string; row_count: number | null; status: string; error_message: string | null; created_at: string; completed_at: string | null
+  problem_type?: string | null; dataset_name?: string | null; training_job_id?: string | null; ml_job_id?: string | null; total_input_rows?: number | null; successful_rows?: number | null; failed_rows?: number | null
+}
+
+export default function PredictionHistory({
+  runs, models, page, lastPage, total, busy, error, search, status, modelId, onSearch, onStatus, onModel, onPage, onApply, onRefresh, onOpen,
+}: {
+  runs: PredictionRun[]; models: Array<{ id: string; name: string }>; page: number; lastPage: number; total: number; busy: boolean; error: string; search: string; status: string; modelId: string
+  onSearch: (v: string) => void; onStatus: (v: string) => void; onModel: (v: string) => void; onPage: (page: number) => void; onApply: () => void; onRefresh: () => void; onOpen: (run: PredictionRun) => void
+}) {
+  return <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5" aria-label="Prediction history">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold text-white">Prediction History</h2><p className="mt-1 text-sm text-slate-400">Organization-scoped prediction runs. {total} total.</p></div><button type="button" className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200" disabled={busy} onClick={onRefresh}>{busy ? 'Refreshing…' : 'Refresh'}</button></div>
+    <div className="mt-3 grid gap-2 md:grid-cols-4">
+      <label className="text-xs text-slate-400">Search<input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100" value={search} onChange={(e) => onSearch(e.target.value)} placeholder="run, model, input, dataset" /></label>
+      <label className="text-xs text-slate-400">Status<select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100" value={status} onChange={(e) => onStatus(e.target.value)}><option value="">All</option><option value="processing">processing</option><option value="completed">completed</option><option value="failed">failed</option></select></label>
+      <label className="text-xs text-slate-400">Model<select className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100" value={modelId} onChange={(e) => onModel(e.target.value)}><option value="">All</option>{models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+      <button type="button" className="mt-4 rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-200" onClick={onApply}>Apply filters</button>
+    </div>
+    {error && <p className="mt-3 rounded-lg border border-rose-900 p-2 text-sm text-rose-200" role="alert">{error}</p>}
+    {busy ? <p className="mt-4 text-sm text-slate-400" role="status">Loading prediction history…</p> : runs.length === 0 ? <p className="mt-4 text-sm text-slate-400">No prediction runs match. No records fabricated.</p> : <ul className="mt-4 divide-y divide-slate-800">{runs.map((run) => <li key={run.id} className="py-3"><button type="button" className="w-full text-left" onClick={() => onOpen(run)}><span className="flex flex-wrap items-center justify-between gap-3"><span className="font-medium text-white">{run.name}</span><span className="text-xs text-slate-300">{run.status}</span></span><span className="mt-1 block text-xs text-slate-400">{run.model_name ?? run.model_id} · {run.problem_type ?? 'unknown type'} · {run.input_filename} · {run.successful_rows ?? run.row_count ?? '—'}/{run.total_input_rows ?? run.row_count ?? '—'} successful · {run.failed_rows ?? 0} failed</span><span className="mt-1 block text-xs text-slate-500">Dataset {run.dataset_name ?? 'not recorded'} · Created {new Date(run.created_at).toLocaleString()}{run.completed_at ? ` · completed ${new Date(run.completed_at).toLocaleString()}` : ''}</span><span className="mt-1 block text-[11px] text-slate-500">Prediction run {run.id} → Training job {run.training_job_id ?? run.ml_job_id ?? run.model_id}</span></button></li>)}</ul>}
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400"><span>Page {page} of {lastPage}</span><div className="flex gap-2"><button type="button" className="rounded border border-slate-700 px-2 py-1 disabled:opacity-40" disabled={page <= 1} onClick={() => onPage(Math.max(1, page - 1))}>Previous</button><button type="button" className="rounded border border-slate-700 px-2 py-1 disabled:opacity-40" disabled={page >= lastPage} onClick={() => onPage(page + 1)}>Next</button></div></div>
+  </section>
+}

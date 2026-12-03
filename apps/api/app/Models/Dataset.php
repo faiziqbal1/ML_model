@@ -28,8 +28,10 @@ class Dataset extends Model
         return $this->belongsTo(Organization::class);
     }
 
-    public function project(): BelongsTo
+    public function project(): OrganizationScopedBelongsTo
     {
-        return $this->belongsTo(Project::class);
+        $project = $this->newRelatedInstance(Project::class);
+
+        return new OrganizationScopedBelongsTo($project->newQuery(), $this, 'project_id', $project->getKeyName(), 'project');
     }
 }

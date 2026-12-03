@@ -24,7 +24,13 @@ class User extends Authenticatable implements MustVerifyEmail
         'name',
         'email',
         'password',
+        'status',
     ];
+
+    public function isActive(): bool
+    {
+        return ($this->status ?? 'active') === 'active';
+    }
 
     public function organizationMemberships(): HasMany
     {
